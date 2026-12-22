@@ -11,3 +11,4 @@
 /.clang-tidy
 **/.test
 /.appanalyzer
+/entry/src/main/resources/resfile/game/terrain-agent.jar

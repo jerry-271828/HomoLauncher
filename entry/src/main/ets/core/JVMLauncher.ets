@@ -37,6 +37,8 @@ interface  LaunchTarget {
 
 export class JVMLauncher {
   bridge!: HOMLBridge
+  launchTime: number = 0
+  terrainLog: string = ""
   jre: string = JAVA_VERSION.JAVA25
   constructor() {
     this.jre = JAVA_VERSION.JAVA25
@@ -69,6 +71,8 @@ export class JVMLauncher {
     width = 900, height = 900
   ): boolean {
 
+    this.launchTime = Date.now()
+    this.terrainLog = ""
     const jreVersion = this.jre
     let appName = "鸿蒙版";
     let javaHome = context.filesDir+ `/${jreVersion}`;
@@ -161,6 +165,26 @@ export class JVMLauncher {
     }
     overridableArguments.push(`-javaagent:${context.resourceDir}/patchjna_agent.jar=`)
     overridableArguments.push(`-javaagent:${context.resourceDir}/arc_dns_injector.jar=23.95.137.176`)
+    // Match the 26.2 client even if the profile directory has been renamed.
+    // Each class is checked again by the agent before instrumenting it.
+    const mode = settings?.terrainMode ?? "fence"
+    if (jreVersion === JAVA_VERSION.JAVA25 &&
+        versionData?.downloads?.client?.sha1 === "2dc72797acbc1b63fc16a11c4ac393605f453754" &&
+        ["baseline", "fence", "finish", "no-sort", "ubo"].includes(mode)) {
+      const agentPath = context.resourceDir + "/game/terrain-agent.jar"
+      if (fileIo.accessSync(agentPath)) {
+        const outputDir = Xb_GlobalContext.downloadDir || context.tempDir
+        this.terrainLog = outputDir + "/homl-render-" + mode + ".log"
+        overridableArguments.push("-Dhoml.terrain.log=" + this.terrainLog)
+        overridableArguments.push("-Dhoml.terrain.capture=true")
+        if (settings?.terrainDetailed) {
+          overridableArguments.push("-Dhoml.terrain.detailed=true")
+        }
+        overridableArguments.push("-javaagent:" + agentPath + "=" + mode)
+      } else {
+        Xb_ToastUtil.showToast({message:"缺少区块测试组件，将按原版启动"})
+      }
+    }
     let isJre8 = false
     //TODO awt 目前不能工作
     let cacioEnv: string[] = [
@@ -211,6 +235,10 @@ export class JVMLauncher {
       overridableArguments.push(`-agentlib:jdwp=transport=dt_socket,server=y,suspend=${suppend},address=0.0.0.0:5005`)
     }
     let classPath = context.resourceDir + "/*";
+    // Make the hooks visible to both the app loader and PojavClassLoader.
+    if (this.terrainLog !== "") {
+      classPath += ":" + context.resourceDir + "/game/terrain-agent.jar"
+    }
     let jar = true;
 
     classPath += (":" + context.resourceDir + "/app_runtime/oshi-core-6.3.0.jar")
@@ -272,14 +300,11 @@ export class JVMLauncher {
     setenv("LIBGL_NOINTOVLHACK", "1");
     setenv("LIBGL_NOERROR", "0");
 
-    // 本机整条 GL/GLES 栈都是 Mesa 25.0.1（/system/lib64/libgallium-25.0.1.so），
-    // GLV4 直接用它，MobileGlues/GL4ES 翻译成 GLES 后也落到它——这是三个渲染器
-    // 唯一的公共层，也是三个渲染器（含无翻译层的 GLV4）都会复现几何拉伸的原因。
-    // hs_err 的崩溃栈已经抓到实证：memcpy(musl) ← libgallium ×5 ← nglTexSubImage2D，
-    // 即 Mesa 从客户端内存里多读越界。同一类问题落到几何路径上不会崩，只会把陈旧/
-    // 越界字节当成顶点索引用，于是三角形连到不该连的顶点、被抻成长条。
-    // 两个异步层各关一个：glthread 负责 GL 调用转投工作线程，GALLIUM_THREAD 负责
-    // 驱动级 threaded context（§2 注释里说的 "threaded staging path"）。
+    // Keep the same Mesa settings across test modes. The agent reports
+    // process values and any driver overrides separately.
+    if (this.terrainLog !== "") {
+      setenv("GALLIUM_PRINT_OPTIONS", "1")
+    }
     setenv("mesa_glthread", "false");
     setenv("GALLIUM_THREAD", "0");
 

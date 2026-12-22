@@ -21,6 +21,8 @@ export class VersionSetting {
   @Trace autoMemory: boolean = false
   @Trace serverIp: string = ""
   @Trace renderer: string = RENDERER_LIB.RENDERER_NAME_MOBILEGLUES
+  @Trace terrainDetailed: boolean = false
+  @Trace terrainMode: string = "fence"
   @Trace uuid: string = ""
   @Trace controller: string = "00000000"
   @Trace jreVersion: JAVA_VERSION = JAVA_VERSION.JAVA25

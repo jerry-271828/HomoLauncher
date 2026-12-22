@@ -232,6 +232,32 @@ function getIconResource(icon: string): Resource {
 export function buildVersionSettings(version: VersionSetting): Xb_SettingsItemData[] {
 	return [
     {
+      label: '区块渲染测试',
+      content: '仅用于原版 26.2 和 Java 25。重新启动游戏后生效，诊断日志写入下载目录。',
+      value: version.terrainMode ?? 'fence',
+      actionType: Xb_ActionType.MENU,
+      menuSelectList: [
+        {label: '延迟复用缓冲', value: 'fence'},
+        {label: '原版对照', value: 'baseline'},
+        {label: '上传前等待 GPU', value: 'finish'},
+        {label: '暂停半透明重排序', value: 'no-sort'},
+        {label: '独立区块坐标缓冲', value: 'ubo'},
+        {label: '关闭测试', value: 'off'}
+      ],
+      onChange: (v) => {
+        version.terrainMode = v as string
+      }
+    },
+    {
+      label: '详细渲染日志',
+      content: '检查区块绘制范围和 GL 错误。OPENGLV4 还会抽样读回显卡缓冲，可能降低帧率。',
+      value: version.terrainDetailed ?? false,
+      actionType: Xb_ActionType.TOGGLE,
+      onChange: (v) => {
+        version.terrainDetailed = v as boolean
+      }
+    },
+    {
       label: '自定义UUID',
       content: '自定义UUID',
       value: version.uuid,
