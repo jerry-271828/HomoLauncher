@@ -19,7 +19,7 @@
 ### 2. 26.x 需要 LWJGL 3.4.x 新 API（最初的 NoSuchMethodError）
 
 - **根因**：启动器始终把 `resfile/lwjgl.jar`（旧定制版）放在 classpath 最前，版本自带 lwjgl 被屏蔽。26.x 客户端引用了内置 jar 没有的 API。
-- **修复**：Python 字节码补丁给 jar 补方法。最初的一次性全量脚本位于本地未跟踪的 `.tmp_probe/patch_lwjgl.py`；当前仓库已跟踪的可复现增量补丁与 CI 校验入口是 `scripts/patch-lwjgl-runtime.py`（目前负责 GL unpack 状态与 STB stride 两项补丁，不能当作从原版 jar 重建全部历史补丁的脚本）：
+- **修复**：Python 字节码补丁给 jar 补方法。最初的一次性全量脚本位于本地未跟踪的 `.tmp_probe/patch_lwjgl.py`；当前仓库已跟踪的可复现增量补丁与 CI 校验入口是 `scripts/patch-lwjgl-runtime.py`（当前只负责 GL unpack 状态补丁；2026-12 升到 LWJGL 3.4.3 后 STB 使用上游原生实现，不能当作从原版 jar 重建全部历史补丁的脚本）：
   - `GLFW`：glfwSetPreeditCallback / glfwSetIMEStatusCallback（返回 null，MC 丢弃返回值）、glfwSetPreeditCursorRectangle（空操作）、glfwPlatformSupported（false）、glfwGetMonitorName（""）
   - `GLFW.glfwGetInputMode`：恒返 0，避免 26.2 查询新增 `GLFW_IME` 键时因旧 Map 无此键而 NPE；仅表示 IME 模式不支持，不等于预编辑已实现
   - `MemoryUtil.memFree(ByteBuffer/IntBuffer)`：**真实转发**到已有 `memFree(Buffer)`（纹理图集/中文字体路径，不能空操作）
@@ -49,11 +49,11 @@
 - **spvc Java 类缺失**：26.2 引导程序（`NativeLibrariesBootstrap`）无条件执行 `loadSpvc()` → 并入官方 lwjgl-spvc 3.3.3 全部 41 个类。
 - **原生库名不匹配**：官方 `Spvc.<clinit>` 加载的是 `libspirv-cross.so`，包内只有 `libspirv-cross-c-shared.so`（渲染器用）→ 把包内**真实** SPIRV-Cross 库复制改名补一个（非空桩）。
 - **libshaderc.so 缺组件**：上游只给了主库，缺 `libglslang.so.13`/`libSPIRV.so.13`/`libSPIRV-Tools-shared.so`；官方 LWJGL natives 是 glibc 版（本机 musl 不可用）→ 换空桩（shaderc 仅 Vulkan 路径用；MobileGlues 只依赖 `libspirv-cross-c-shared.so`，已确认）。
-- **HSP 内原生库的 `.codesign` 被 release strip 移除**：fs-verity 会拒绝 `dlopen`，Java 侧常只看到 `error=null`，表现为进入游戏页后黑屏/退出。`launcher.har` 内原生库已全部补签（当前校验为 14 个），jre17/jre25 release 配置固定 `strip: false`；CI 使用 `scripts/verify-native-runtime.sh` 同时校验 HAR 源与最终 HSP 的签名和哈希。
+- **HSP 内原生库的 `.codesign` 被 release strip 移除**：fs-verity 会拒绝 `dlopen`，Java 侧常只看到 `error=null`，表现为进入游戏页后黑屏/退出。`launcher.har` 内原生库已全部补签（26.4.1 适配后当前校验为 15 个），jre17/jre25 release 配置固定 `strip: false`；CI 使用 `scripts/verify-native-runtime.sh` 同时校验 HAR 源与最终 HSP 的签名和哈希。
 
 ### 6. HSP 识别、安装与 Surface 启动链路（后续补录）
 
-- **HAP/HSP 版本与原生运行时错配**：HSP 导出 `HOML_NATIVE_RUNTIME_REVISION=2`，HAP 在进入游戏页前核对；CI 以源码提交生成稳定 `versionCode`，并回读 HAP、jre17、jre25 的 `module.json` 校验 bundleName/versionCode 一致，发布成对 ZIP，避免混装不同 Nightly。
+- **HAP/HSP 版本与原生运行时错配**：HSP 导出 `HOML_NATIVE_RUNTIME_REVISION=3`，HAP 在进入游戏页前核对；CI 以源码提交生成稳定 `versionCode`，并回读 HAP、jre17、jre25 的 `module.json` 校验 bundleName/versionCode 一致，发布成对 ZIP，避免混装不同 Nightly。
 - **HSP 已安装却误报未安装**：旧代码通过替换 entry 的 `resourceDir` 字符串猜 HSP 路径。当前使用 `application.createModuleContext(context, moduleName)` 让 Bundle Manager 返回真实 ModuleContext，再从其 `resourceDir` 找 JRE 压缩包；失败会显示实际错误码。JRE 解压异常也不再被吞掉，而是交给统一启动错误处理。
 - **安装事务顺序**：多模块 APP（App Pack）只有在安装器把 entry HAP 与 HSP 作为同一事务提交时才适合直接安装。小白调试助手 3.1 会拆开并先尝试 HSP；更新已有旧 entry 时可触发 `9568284 / install version not compatible`。**因此 CI 自 2026-08-06 起不再构建也不再发布 `.app`**，只产出 entry HAP、jre17/jre25 HSP 与成对 ZIP。安装必须用同一证书签名并按 **HAP → HSP** 顺序进行。
 - **过早启动 JVM**：旧逻辑在 XComponent `onLoad` 后固定等待 1 秒，可能拿到无效 Surface/尺寸。当前改为首次有效 `onSurfaceChanged` 后传入真实宽高并启动一次；失败会退回上一页并释放 `launching` 锁，避免黑屏页或永久卡住不能重试。实机已确认 MC 26.2 能进入游戏。
@@ -180,3 +180,13 @@ setenv("GALLIUM_THREAD", "0");      // 驱动级 threaded context
 **异常日志体检（会话二，20MB+）**：无新增 Java 层问题。`RunningOnDifferentThreadException`（3.6 万次，MC 把数据包从 Netty 重调度到主线程的正常控制流）、`ClassNotFoundException`（jackson/osgi/slf4j 等可选类探测）、`NoSuchMethodError`/`IncompatibleClassChangeError`（`java.lang.invoke` 基础设施，§7 已记为正常噪声）、`UnsatisfiedLinkError: VK.getVulkanDriverHandle`（Vulkan 探测的正常失败）。09:37/09:38 两次 cppcrash 均为 §8 已知的 JIT 帧与 `libjvm.so` 解释器帧交替递归、低地址 SIGSEGV 签名，不是新引入，与 §9 无关。
 
 **导出链路缺陷（待修）**：`LogsView.saveLogs` 的 `logs.txt` 只写 bridge 推送的内存日志（本次为空 `[]`），`latest.log` 用 `copyIfExists` 静默跳过失败，崩溃报告却导成功了——说明 runDir 解析正确但 `logs/latest.log` 不存在或读取失败。需要：导出失败时显式提示而不是吞掉；并确认 26.2 实际使用的 log4j 配置写到哪个路径（`resfile/game/log4j2-*.xml` vs `security/log4j-rce-patch-*.xml` 输出路径不同）。
+
+## 10. MC 26.4.1：JNA 7.0.4 与 SDL3 适配（2026-12-22，待实机）
+
+- **日志结论**：用户五次启动都在 `NativeLibrariesBootstrap.loadJNA` 失败，JNA 期望 native 7.0.4，实际从 jre25 加载 6.1.6。`latest.log` 的 `org.lwjgl.sdl.SDLPlatform` 缺失是崩溃报告阶段的第二处问题；26.4.1 已把 LWJGL 升到 3.4.3，窗口层从 GLFW 换成 SDL3，不能只改 JNA 版本字符串。
+- **JNA**：从 JNA master `7085ffe65a3c2357142b3e4c16602e3e7e51c707` 在本机 OHOS 编译 native 7.0.4，静态链接 libffi，替换 HAR 内旧库。用 Mojang `jna-5.19.1-mojang.jar` 实际 `System.load` 验证输出 `native=7.0.4, pointer=8`，`.codesign` 根哈希复算通过。
+- **LWJGL**：`lwjgl.jar` 合并 3.4.3 模块并保留旧 GLFW 路径，核心/OpenGL/STB natives 同步换为 OHOS 3.4.3 构建。26.2 的 1076 个、26.4.1 的 1330 个 `org.lwjgl` 引用全量解析均为 0 缺类、0 缺成员；GL11C、STB、SDL、GLFW 均通过 `Class.forName(..., initialize=false)` 加载级校验。STB 改用 3.4.3 原生实现，旧的 stride 字节码补丁已从 `scripts/patch-lwjgl-runtime.py` 删除。
+- **SDL**：`scripts/sdl/` 引入 SDL `release-3.4.14` 的 OHOS 驱动构建链，改接 `POJAV_ENVIRON` 和 Pojav 输入环；输入结构体偏移已与上游 `environ.h` 编译期逐字段比对。SDL 初始化时启用队列并提供键鼠状态缓冲，避免没有 GLFW 回调时输入被旧桥丢弃。`JVMLauncher` 显式设置 `org.lwjgl.sdl.libname`。
+- **OSHI / Vulkan**：26.4 的 `oshi-core-ffm` 不再叠加旧 `oshi-core-6.3.0`，也不注入旧 JNA/OSHI 补丁代理。SDL 版本把 Vulkan loader 指向不存在占位库，使 MC 记录失败后回退 OpenGL，避免旧 shaderc 桩进入 26.4 SPV 路径；这不等于实现了 Vulkan。
+- **运行时配套**：`HOML_NATIVE_RUNTIME_REVISION` 升为 3，HAP、jre17、jre25 必须同批安装。`launcher.har` 现有 15 个已签名库，`libs/lwjgl3` 三个替换库另做根哈希校验。
+- **构建验证**：SDL 干净重建导出 1270 个 `SDL_*`，必要符号齐全，重复构建逐字节一致；HAR 签名检查和 `scripts/patch-lwjgl-runtime.py --check` 通过。CI 同款 API 26 全量 HAP/HSP 构建本轮未完成：本机 ets/js 只有 API 25，2.37GB 工具链下载过慢；临时 API 25 尝试又在 `CompileResource` 遇到 SDK 工具的 fs-verity 限制。临时 modelVersion/SDK 版本修改均已恢复，**不能把当前状态写成已实机可玩**。首次实机优先用 GLV4 启动 26.4.1，若仍失败，导出新的 `latest.log` 与崩溃报告继续沿启动链排查。

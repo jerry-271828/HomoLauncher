@@ -291,77 +291,8 @@ def patch_gl11c(data: bytes) -> bytes:
     descriptor = "(IIIIIIIILjava/nio/ByteBuffer;)V"
     return editor.replace_method_codes({("glTexSubImage2D", descriptor): (10, 9, code, [])})
 
-
-def patch_stb_resize(data: bytes) -> bytes:
-    editor = ClassEditor(data)
-    wrap = editor.add_methodref(
-        "org/lwjgl/system/MemoryUtil",
-        "memByteBuffer",
-        "(JI)Ljava/nio/ByteBuffer;",
-    )
-    resize = editor.add_methodref(
-        "org/lwjgl/stb/STBImageResize",
-        "stbir_resize_uint8",
-        "(Ljava/nio/ByteBuffer;IIILjava/nio/ByteBuffer;IIII)Z",
-    )
-    maximum = editor.add_methodref("java/lang/Math", "max", "(II)I")
-
-    def packed_size(pointer_load: bytes, stride: int, width: int, height: int) -> bytes:
-        return b"".join(
-            (
-                pointer_load,
-                bytes((0x15, stride, 0x15, width, 0x15, 0x0A, 0x68)),
-                bytes((0xB8,)) + U2(maximum),
-                bytes((0x15, height, 0x68, 0xB8)) + U2(wrap),
-            )
-        )
-
-    # A zero STB stride means tightly packed pixels.  The native pointer must
-    # therefore be wrapped as max(stride, width * channels) * height bytes.
-    code = b"".join(
-        (
-            packed_size(bytes((0x1E,)), 4, 2, 3),
-            bytes((0x3A, 0x0B)),
-            packed_size(bytes((0x16, 0x05)), 9, 7, 8),
-            bytes((0x3A, 0x0C)),
-            bytes(
-                (
-                    0x19,
-                    0x0B,
-                    0x15,
-                    0x02,
-                    0x15,
-                    0x03,
-                    0x15,
-                    0x04,
-                    0x19,
-                    0x0C,
-                    0x15,
-                    0x07,
-                    0x15,
-                    0x08,
-                    0x15,
-                    0x09,
-                    0x15,
-                    0x0A,
-                )
-            ),
-            bytes((0xB8,)) + U2(resize),
-            bytes((0x99, 0x00, 0x06, 0x16, 0x05, 0xAD, 0x09, 0xAD)),
-        )
-    )
-    if len(code) != 68 or code[60:63] != bytes((0x99, 0x00, 0x06)):
-        raise AssertionError("unexpected STB patch layout")
-    stack_map = U2(1) + bytes((251,)) + U2(66)
-    descriptor = "(JIIIJIIII)J"
-    return editor.replace_method_codes(
-        {("nstbir_resize_uint8_linear", descriptor): (12, 13, code, [("StackMapTable", stack_map)])}
-    )
-
-
 PATCHES = {
     "org/lwjgl/opengl/GL11C.class": patch_gl11c,
-    "org/lwjgl/stb/STBImageResize.class": patch_stb_resize,
 }
 
 

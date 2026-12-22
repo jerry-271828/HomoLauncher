@@ -17,7 +17,7 @@ export enum JAVA_VERSION{
 }
 
 // HAP 与动态 HSP 必须来自同一次构建。旧 HSP 没有该导出，会在进入黑屏页前被拒绝。
-const HOML_NATIVE_RUNTIME_REVISION = 2
+const HOML_NATIVE_RUNTIME_REVISION = 3
 
 export function hasJre(jre:string): boolean {
   // 菜单回调是同步接口，无法可靠查询动态 HSP。只展示本构建支持的运行时；
@@ -100,6 +100,8 @@ export class JVMLauncher {
     }
     let serverIp = settings?.serverIp
     let renderer = settings?.renderer ?? RENDERER_LIB.RENDERER_NAME_MOBILEGLUES
+    const usesSdl = versionData?.libraries?.some(lib => lib.name.startsWith("org.lwjgl:lwjgl-sdl:")) ?? false
+    const usesFfmOshi = versionData?.libraries?.some(lib => lib.name.startsWith("com.github.oshi:oshi-core-ffm:")) ?? false
     const overridableArguments = [
       nativeLibDir + "/bin/java",
       ...javaArgs.filter(d => d != "" && d != "noXmx"),
@@ -134,7 +136,8 @@ export class JVMLauncher {
       `-Dsun.rmi.transport.tcp.logLevel=verbose`,
       `-Dorg.lwjgl.opengl.libname=${renderer}`,
       `-Duser.timezone=Asia/Shanghai`,
-      `-Dorg.lwjgl.vulkan.libname=libvulkan.so`,
+      `-Dorg.lwjgl.sdl.libname=${nativeLibDir}libSDL3.so`,
+      `-Dorg.lwjgl.vulkan.libname=${usesSdl ? nativeLibDir + "libhoml-no-vulkan.so" : "libvulkan.so"}`,
       // LWJGL 3 DEBUG FLAGS
       `-Dorg.lwjgl.opengl.Debug=true`,
       `-Dorg.lwjgl.opengl.DebugOutput=true`,
@@ -170,7 +173,9 @@ export class JVMLauncher {
       // 异常事件日志直写文件：定位黑屏/崩溃的主异常，不依赖日志页转发
       overridableArguments.push(`-Xlog:exceptions=debug:file=${Xb_GlobalContext.downloadDir}/exceptions.log`)
     }
-    overridableArguments.push(`-javaagent:${context.resourceDir}/patchjna_agent.jar=`)
+    if (!usesFfmOshi) {
+      overridableArguments.push(`-javaagent:${context.resourceDir}/patchjna_agent.jar=`)
+    }
     overridableArguments.push(`-javaagent:${context.resourceDir}/arc_dns_injector.jar=23.95.137.176`)
     // Match the 26.2 client even if the profile directory has been renamed.
     // Each class is checked again by the agent before instrumenting it.
@@ -248,7 +253,9 @@ export class JVMLauncher {
     }
     let jar = true;
 
-    classPath += (":" + context.resourceDir + "/app_runtime/oshi-core-6.3.0.jar")
+    if (!usesFfmOshi) {
+      classPath += (":" + context.resourceDir + "/app_runtime/oshi-core-6.3.0.jar")
+    }
     if (typeof launchTarget == "string") {
       jar = true
       classPath += (":" + context.resourceDir + "/" + launchTarget)
