@@ -73,7 +73,8 @@ public final class TerrainHooks {
             } catch (Throwable e) {
                 log("glGetString failed " + e);
             }
-            log("log4j.configurationFile=" + System.getProperty("log4j.configurationFile"));
+            log("log4j2.configurationFile=" + System.getProperty("log4j2.configurationFile")
+                + " log4j.configurationFile=" + System.getProperty("log4j.configurationFile"));
             lastReport = now;
             lastFrames = frames;
         } else if (now - lastReport >= 3_000_000_000L) {

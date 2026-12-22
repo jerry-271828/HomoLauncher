@@ -157,6 +157,13 @@ export class JVMLauncher {
       `-Djdk.lang.Process.launchMechanism=FORK`
     ];
 
+    // Embedded JVMs do not chdir when setting user.dir. The bundled config
+    // expands the absolute game profile path for both the active and rolled logs.
+    if (versionData?.logging?.client?.file?.id === "client-1.21.2.xml" &&
+        !javaArgs.some(arg => arg.startsWith("-Dlog4j2.configurationFile="))) {
+      overridableArguments.push(`-Dlog4j2.configurationFile=${context.resourceDir}/security/log4j-rce-patch-1.21.2.xml`)
+    }
+
     // JVM 致命错误日志落到下载目录，便于事后分析（目录未初始化时不加该参数）
     if (Xb_GlobalContext.downloadDir != "") {
       overridableArguments.push(`-XX:ErrorFile=${Xb_GlobalContext.downloadDir}/hs_err.log`)

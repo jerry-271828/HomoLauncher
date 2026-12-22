@@ -91,7 +91,12 @@ jobs:
       - name: ohpm install
         run: |
           ohpm config set registry https://ohpm.openharmony.cn/ohpm/
-          ohpm install --all
+          # OHPM occasionally returns 503 for individual HAR downloads.
+          for attempt in 1 2 3; do
+            if ohpm install --all; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 8))"
+          done
 
       - name: Verify patched LWJGL runtime
         run: python3 scripts/patch-lwjgl-runtime.py --check
@@ -129,7 +134,7 @@ jobs:
         run: |
           find entry/build -name '*.hap' -print
           hap=$(find entry/build/default/outputs/default -name '*.hap' -print -quit)
-          for jar in game/terrain-agent.jar launcher.jar; do
+          for jar in game/terrain-agent.jar launcher.jar security/log4j-rce-patch-1.21.2.xml; do
             unzip -p "$hap" "resources/resfile/$jar" | cmp - "entry/src/main/resources/resfile/$jar"
           done
           find libs/*/build -name '*.hsp' -print
